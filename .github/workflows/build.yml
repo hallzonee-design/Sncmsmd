@@ -1,0 +1,59 @@
+name: Build CYD ChatGPT
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack
+        run: unzip -o CYD_ChatGPT.zip
+
+      - name: Insert secrets
+        env:
+          API_KEY: ${{ secrets.API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os, json
+          p = "CYD_ChatGPT/CYD_ChatGPT.ino"
+          s = open(p, encoding="utf-8").read()
+          for name, mark in [("API_KEY", "ВАШ_КЛЮЧ")]:
+              value = os.environ.get(name, "")
+              if not value:
+                  raise SystemExit("Нет секрета " + name)
+              s = s.replace('"%s"' % mark, json.dumps(value, ensure_ascii=False))
+          open(p, "w", encoding="utf-8").write(s)
+          PY
+
+      - uses: arduino/setup-arduino-cli@v2
+
+      - name: Install core and libraries
+        run: |
+          URL=https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index --additional-urls $URL
+          arduino-cli core install esp32:esp32@2.0.17 --additional-urls $URL
+          arduino-cli lib install "TFT_eSPI" "XPT2046_Touchscreen" "ArduinoJson"
+          git clone --depth 1 https://github.com/Bodmer/U8g2_for_TFT_eSPI "$HOME/Arduino/libraries/U8g2_for_TFT_eSPI"
+          cp CYD_ChatGPT/User_Setup.h "$HOME/Arduino/libraries/TFT_eSPI/User_Setup.h"
+
+      - name: Compile
+        run: arduino-cli compile --fqbn esp32:esp32:esp32:PartitionScheme=huge_app --output-dir out CYD_ChatGPT
+
+      - name: Merge into one bin
+        run: |
+          pip install esptool==4.8.1
+          BOOT=$HOME/.arduino15/packages/esp32/hardware/esp32/2.0.17/tools/partitions/boot_app0.bin
+          esptool.py --chip esp32 merge_bin -o CYD_ChatGPT_full.bin --flash_size 4MB \
+            0x1000 out/CYD_ChatGPT.ino.bootloader.bin \
+            0x8000 out/CYD_ChatGPT.ino.partitions.bin \
+            0xe000 $BOOT \
+            0x10000 out/CYD_ChatGPT.ino.bin
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CYD_ChatGPT-bin
+          path: CYD_ChatGPT_full.bin
