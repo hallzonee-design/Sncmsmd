@@ -1,61 +1,61 @@
-name: Build CYD ChatGPT
-
-on:
-  push:
-  workflow_dispatch:
-
+name: build
+on: [push, workflow_dispatch]
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Unpack
-        run: unzip -o CYD_ChatGPT.zip
-
-      - name: Insert secrets
-        env:
-          API_KEY: ${{ secrets.API_KEY }}
-        run: |
-          python3 - <<'PY'
-          import os, json
-          p = "CYD_ChatGPT/CYD_ChatGPT.ino"
-          s = open(p, encoding="utf-8").read()
-          for name, mark in [("API_KEY", "ВАШ_КЛЮЧ")]:
-              value = os.environ.get(name, "")
-              if not value:
-                  raise SystemExit("Нет секрета " + name)
-              s = s.replace('"%s"' % mark, json.dumps(value, ensure_ascii=False))
-          open(p, "w", encoding="utf-8").write(s)
-          PY
-
       - uses: arduino/setup-arduino-cli@v2
-
       - name: Install core and libraries
         run: |
           URL=https://espressif.github.io/arduino-esp32/package_esp32_index.json
           arduino-cli core update-index --additional-urls $URL
           arduino-cli core install esp32:esp32@2.0.17 --additional-urls $URL
-          arduino-cli lib install "TFT_eSPI" "XPT2046_Touchscreen" "ArduinoJson"
+          arduino-cli lib install TFT_eSPI@2.5.43 "ArduinoJson@7.2.1" XPT2046_Touchscreen
           git clone --depth 1 https://github.com/Bodmer/U8g2_for_TFT_eSPI "$HOME/Arduino/libraries/U8g2_for_TFT_eSPI"
-          cp CYD_ChatGPT/User_Setup.h "$HOME/Arduino/libraries/TFT_eSPI/User_Setup.h"
-
+      - name: Screen setup and secrets
+        env:
+          WIFI_SSID: ${{ secrets.WIFI_SSID }}
+          WIFI_PASS: ${{ secrets.WIFI_PASS }}
+          GROQ_KEY: ${{ secrets.GROQ_KEY }}
+        run: |
+          cat > "$HOME/Arduino/libraries/TFT_eSPI/User_Setup.h" <<'SETUP'
+          #define ILI9341_2_DRIVER
+          #define TFT_WIDTH 240
+          #define TFT_HEIGHT 320
+          #define TFT_MISO 12
+          #define TFT_MOSI 13
+          #define TFT_SCLK 14
+          #define TFT_CS 15
+          #define TFT_DC 2
+          #define TFT_RST -1
+          #define TFT_BL 21
+          #define TFT_BACKLIGHT_ON HIGH
+          #define USE_HSPI_PORT
+          #define LOAD_GLCD
+          #define SPI_FREQUENCY 40000000
+          SETUP
+          mkdir cyd_ai
+          cp cyd_ai.ino cyd_ai/
+          python3 - <<'PY'
+          import os, json
+          with open('cyd_ai/secrets.h', 'w', encoding='utf-8') as f:
+              for k in ('WIFI_SSID', 'WIFI_PASS', 'GROQ_KEY'):
+                  v = os.environ.get(k, '')
+                  if not v:
+                      raise SystemExit('Missing repository secret: ' + k)
+                  f.write('#define %s %s\n' % (k, json.dumps(v, ensure_ascii=False)))
+          PY
       - name: Compile
-        run: arduino-cli compile --fqbn esp32:esp32:esp32:PartitionScheme=huge_app --output-dir out CYD_ChatGPT
-
-      - name: Merge into one bin
+        run: arduino-cli compile --fqbn esp32:esp32:esp32:PartitionScheme=huge_app --output-dir out cyd_ai
+      - name: Merge into one file
         run: |
           pip install esptool==4.8.1
-          BOOT=$HOME/.arduino15/packages/esp32/hardware/esp32/2.0.17/tools/partitions/boot_app0.bin
-          esptool.py --chip esp32 merge_bin -o CYD_ChatGPT_full.bin --flash_size 4MB \
-            0x1000 out/CYD_ChatGPT.ino.bootloader.bin \
-            0x8000 out/CYD_ChatGPT.ino.partitions.bin \
-            0xe000 $BOOT \
-            0x10000 out/CYD_ChatGPT.ino.bin
-
+          BOOT=$(find "$HOME/.arduino15/packages/esp32/hardware" -name boot_app0.bin | head -1)
+          esptool.py --chip esp32 merge_bin -o out/CYD_AI_full.bin \
+            0x1000 out/cyd_ai.ino.bootloader.bin 0x8000 out/cyd_ai.ino.partitions.bin \
+            0xe000 "$BOOT" 0x10000 out/cyd_ai.ino.bin
       - uses: actions/upload-artifact@v4
         with:
-          name: CYD_ChatGPT-bin
-          path: |
-            CYD_ChatGPT_full.bin
-            out/CYD_ChatGPT.ino.bin
+          name: firmware
+          path: out/CYD_AI_full.bin
