@@ -56,4 +56,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: CYD_ChatGPT-bin
-          path: CYD_ChatGPT_full.bin
+          path: |
+            CYD_ChatGPT_full.bin
+            out/CYD_ChatGPT.ino.bin
